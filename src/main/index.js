@@ -87,10 +87,20 @@ function toggleWindow() {
   win.isVisible() ? win.hide() : (win.show(), win.focus());
 }
 
+function trayImage() {
+  const dir = path.join(__dirname, '..', '..', 'build');
+  if (process.platform === 'darwin') {
+    const t = nativeImage.createFromPath(path.join(dir, 'trayTemplate.png'));
+    if (!t.isEmpty()) { t.setTemplateImage(true); return t; }
+  }
+  const c = nativeImage.createFromPath(path.join(dir, 'tray.png'));
+  if (!c.isEmpty()) return process.platform === 'win32' ? c.resize({ width: 16, height: 16 }) : c.resize({ width: 22, height: 22 });
+  const fallback = nativeImage.createFromPath(ICON);
+  return fallback.isEmpty() ? nativeImage.createEmpty() : fallback.resize({ width: 18, height: 18 });
+}
+
 function createTray() {
-  let img = nativeImage.createFromPath(ICON);
-  if (!img.isEmpty()) img = img.resize({ width: 18, height: 18 });
-  tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img);
+  tray = new Tray(trayImage());
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Movemote', enabled: false },
     { type: 'separator' },

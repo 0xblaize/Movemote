@@ -106,6 +106,14 @@ window once so you can read the ID and password; after that, closing it hides it
 to the tray (it keeps running — quit from the tray menu). Start hidden every time
 with `MOVEMOTE_START_HIDDEN=1`.
 
+Where the icon sits per OS (all present and one click away, never concealed):
+
+- **Windows** — the notification area. Windows tucks new tray icons into the
+  overflow flyout (the `^` "show hidden icons" chevron), same as network,
+  volume, OneDrive. Drag it onto the taskbar if you want it always visible.
+- **macOS** — a normal menu-bar icon (monochrome, adapts to light/dark).
+- **Linux** — a normal tray / status-notifier icon.
+
 While **idle** it's just a small tray icon, out of your way. While a session is
 **active**, a red "remote control active" bar shows on screen on every OS
 (Windows, macOS, Linux) and the tray tooltip changes. That indicator is
