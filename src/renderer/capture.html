@@ -1,0 +1,55 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8" /><title>capture</title></head>
+<body>
+<script>
+  // Hidden host-side WebRTC endpoint. Captures the screen once and sends it to
+  // each connected controller over its own peer connection. Signaling is relayed
+  // through the main process (window.cap) to the relay server.
+  const ICE = [{ urls: 'stun:stun.l.google.com:19302' }];
+  const peers = new Map(); // cid -> RTCPeerConnection
+  let stream = null;
+
+  async function getStream() {
+    if (stream) return stream;
+    // main sets a display-media handler that grants the primary screen.
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: 30 }, audio: false,
+    });
+    return stream;
+  }
+
+  async function startPeer(cid) {
+    if (peers.has(cid)) return;
+    const s = await getStream();
+    const pc = new RTCPeerConnection({ iceServers: ICE });
+    peers.set(cid, pc);
+    s.getTracks().forEach((t) => pc.addTrack(t, s));
+    pc.onicecandidate = (e) => { if (e.candidate) window.cap.sendSignal(cid, { candidate: e.candidate }); };
+    pc.onconnectionstatechange = () => {
+      if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) stopPeer(cid);
+    };
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    window.cap.sendSignal(cid, { sdp: pc.localDescription });
+  }
+
+  function stopPeer(cid) {
+    const pc = peers.get(cid);
+    if (pc) { try { pc.close(); } catch {} peers.delete(cid); }
+    if (peers.size === 0 && stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; }
+  }
+
+  async function onSignal({ cid, data }) {
+    const pc = peers.get(cid);
+    if (!pc) return;
+    if (data.sdp) await pc.setRemoteDescription(data.sdp);          // answer
+    else if (data.candidate) { try { await pc.addIceCandidate(data.candidate); } catch {} }
+  }
+
+  window.cap.onStart((cid) => startPeer(cid).catch((e) => console.error('startPeer', e)));
+  window.cap.onStop((cid) => stopPeer(cid));
+  window.cap.onSignal(onSignal);
+</script>
+</body>
+</html>

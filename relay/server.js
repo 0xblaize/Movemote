@@ -99,6 +99,14 @@ wss.on('connection', (ws, req) => {
       if (host) send(host, { t: 'cmd', cid: ws.cid, cmd: m.cmd });
       return;
     }
+    // WebRTC signaling (screen stream): controller -> host.
+    if (m.t === 'rtc') {
+      const c = controllers.get(ws.cid);
+      if (!c || !c.authorized) return;
+      const host = hosts.get(c.hostId);
+      if (host) send(host, { t: 'rtc', cid: ws.cid, data: m.data });
+      return;
+    }
   });
 
   ws.on('close', () => {

@@ -77,11 +77,13 @@ can open that directly, no relay needed.
 - two fingers → scroll
 - buttons → left / right click
 
-## macOS permission
+## macOS permissions
 
-macOS requires **System Settings → Privacy & Security → Accessibility** to allow
-the app to control the cursor. Grant it to Movemote (or to your terminal/Electron
-during dev) or injection is silently ignored by the OS.
+Grant both under **System Settings → Privacy & Security** (to Movemote, or to
+your terminal/Electron during dev), or the OS silently blocks them:
+
+- **Accessibility** — to move the cursor and send keystrokes.
+- **Screen Recording** — to stream the screen to the controller.
 
 ## Test the protocol without a display
 
@@ -143,10 +145,23 @@ No secrets needed for unsigned builds — the workflow uses the default
 > for Electron. electron-builder does this in CI; if a runner fails on the
 > native step, that's the thing to fix (usually an `electron-rebuild` step).
 
+## Screen view & keyboard
+
+The controller shows the host's live screen over WebRTC and you control by
+pointing at it (absolute "Point" mode) or dragging ("Trackpad" mode) — toggle in
+the bottom bar. Keyboard is relayed too: type normally, use the ⌨︎ Keys button to
+raise the soft keyboard on mobile. Right-click via the button or a two-button
+mouse.
+
+> WebRTC uses a public STUN server for NAT traversal. Most networks connect
+> directly; strict/symmetric NATs (some mobile carriers, locked-down corporate
+> nets) need a **TURN** server too — add one to the `ICE` list in the host
+> (`capture.html`) and controller (`relay/public/index.html`). Not bundled yet.
+
 ## Roadmap
 
-- Phase 2: screen video streaming (capture + encode + stream) for a full remote
-  desktop view. Separate from cursor control; not built yet.
-- Keyboard input relay.
-- Absolute / screen-mirror pointer mode (`moveAbs` protocol message already
-  supported server-side).
+- File transfer and clipboard sync.
+- Multi-monitor select (currently streams the primary screen).
+- In-session chat.
+- End-to-end encryption of the stream (beyond the relay's TLS).
+- Signed/notarized installers.

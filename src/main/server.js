@@ -104,6 +104,12 @@ function createServer({ port = 8787, token, onEvent } = {}) {
           case 'scroll':
             await input.scroll(m.dx || 0, m.dy || 0);
             break;
+          case 'type':
+            await input.typeText(m.text || '');
+            break;
+          case 'key':
+            await input.pressKey(m.code, { ctrl: m.ctrl, alt: m.alt, shift: m.shift, meta: m.meta });
+            break;
         }
       } catch (e) {
         onEvent?.({ type: 'error', message: String(e) });

@@ -13,15 +13,52 @@ const MOCK = process.env.MOVEMOTE_MOCK === '1';
 let nut = null;
 let Point = null;
 let Button = null;
+let Key = null;
 
 if (!MOCK) {
   const n = require('@nut-tree-fork/nut-js');
   nut = n;
   Point = n.Point;
   Button = n.Button;
+  Key = n.Key;
   // Lowest latency: no artificial delays between actions.
   nut.mouse.config.autoDelayMs = 0;
   nut.keyboard.config.autoDelayMs = 0;
+}
+
+// Browser KeyboardEvent.code -> nut-js Key name. Covers the common keyboard;
+// printable characters are sent as text (see typeText) so layout/shift is
+// handled by the browser, and this map is for non-printable + shortcut keys.
+const CODE_TO_KEY = {
+  Escape: 'Escape', Enter: 'Enter', Tab: 'Tab', Space: 'Space', Backspace: 'Backspace', Delete: 'Delete',
+  ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down',
+  Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', Insert: 'Insert',
+  CapsLock: 'CapsLock', PrintScreen: 'Print',
+  ShiftLeft: 'LeftShift', ShiftRight: 'RightShift',
+  ControlLeft: 'LeftControl', ControlRight: 'RightControl',
+  AltLeft: 'LeftAlt', AltRight: 'RightAlt',
+  MetaLeft: 'LeftSuper', MetaRight: 'RightSuper',
+  Minus: 'Minus', Equal: 'Equal', BracketLeft: 'LeftBracket', BracketRight: 'RightBracket',
+  Backslash: 'Backslash', Semicolon: 'Semicolon', Quote: 'Quote', Backquote: 'Grave',
+  Comma: 'Comma', Period: 'Period', Slash: 'Slash',
+};
+for (let i = 0; i < 26; i++) CODE_TO_KEY['Key' + String.fromCharCode(65 + i)] = String.fromCharCode(65 + i);
+for (let i = 0; i <= 9; i++) CODE_TO_KEY['Digit' + i] = 'Num' + i;
+for (let i = 1; i <= 12; i++) CODE_TO_KEY['F' + i] = 'F' + i;
+
+function nutKey(code) {
+  const name = CODE_TO_KEY[code];
+  return name && Key && Key[name] !== undefined ? Key[name] : null;
+}
+
+function modKeys(mods) {
+  const out = [];
+  if (!Key) return out;
+  if (mods.ctrl) out.push(Key.LeftControl);
+  if (mods.alt) out.push(Key.LeftAlt);
+  if (mods.shift) out.push(Key.LeftShift);
+  if (mods.meta) out.push(Key.LeftSuper);
+  return out;
 }
 
 const BUTTONS = MOCK
@@ -99,6 +136,26 @@ async function scroll(dx, dy) {
   if (dx) dx > 0 ? await nut.mouse.scrollRight(dx) : await nut.mouse.scrollLeft(-dx);
 }
 
+// Type printable text (preserves the character the controller actually produced,
+// so layout and shift are already resolved browser-side).
+async function typeText(text) {
+  if (MOCK || !text) return;
+  await nut.keyboard.type(text);
+}
+
+// Press a non-printable / shortcut key, optionally with modifiers held
+// (e.g. Ctrl+C, Alt+Tab, arrow keys, Enter).
+async function pressKey(code, mods = {}) {
+  if (MOCK) return;
+  const k = nutKey(code);
+  if (k === null) return;
+  const held = modKeys(mods);
+  for (const m of held) await nut.keyboard.pressKey(m);
+  await nut.keyboard.pressKey(k);
+  await nut.keyboard.releaseKey(k);
+  for (const m of held.reverse()) await nut.keyboard.releaseKey(m);
+}
+
 module.exports = {
   MOCK,
   setBounds,
@@ -111,4 +168,6 @@ module.exports = {
   buttonUp,
   click,
   scroll,
+  typeText,
+  pressKey,
 };

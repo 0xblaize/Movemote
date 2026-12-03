@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage } = require('electron');
+const { app, BrowserWindow, Tray, Menu, ipcMain, screen, nativeImage, desktopCapturer, session } = require('electron');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
@@ -18,6 +18,7 @@ const ICON = path.join(__dirname, '..', '..', 'build', 'icon.png');
 let win = null;
 let tray = null;
 let overlay = null;
+let captureWin = null;
 let lanServer = null;
 let relay = null;
 let cfg = null;
@@ -54,6 +55,18 @@ function showOverlay(on) {
   if (!overlay) return;
   if (on) overlay.showInactive();
   else overlay.hide();
+}
+
+// Hidden renderer that owns the screen MediaStream and WebRTC peers.
+function createCaptureWindow() {
+  captureWin = new BrowserWindow({
+    show: false,
+    webPreferences: { preload: path.join(__dirname, 'capturePreload.js'), contextIsolation: true },
+  });
+  captureWin.loadFile(path.join(__dirname, '..', 'renderer', 'capture.html'));
+}
+function captureSend(channel, payload) {
+  if (captureWin && !captureWin.isDestroyed()) captureWin.webContents.send(channel, payload);
 }
 
 function pushStatus() {
@@ -117,12 +130,27 @@ app.whenReady().then(async () => {
   const size = screen.getPrimaryDisplay().size;
   input.setBounds(size.width, size.height);
 
-  const onSession = (e) => { if (win && !win.isDestroyed()) win.webContents.send('event', e); pushStatus(); };
+  // Grant screen capture to the hidden capture window (primary screen).
+  session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
+    desktopCapturer.getSources({ types: ['screen'] }).then((sources) => {
+      callback(sources.length ? { video: sources[0] } : {});
+    }).catch(() => callback({}));
+  });
+
+  const onSession = (e) => {
+    if (win && !win.isDestroyed()) win.webContents.send('event', e);
+    if (e.cid) {
+      if (e.type === 'join') captureSend('peer-start', e.cid);
+      else if (e.type === 'leave') captureSend('peer-stop', e.cid);
+    }
+    pushStatus();
+  };
 
   relay = createRelayClient({
     relayUrl: RELAY_URL, id: cfg.id, getPassword: cfg.getPassword,
     getScreen: () => ({ w: size.width, h: size.height }),
     onSession, onStatus: (s) => { if (win && !win.isDestroyed()) win.webContents.send('relay', s); },
+    onSignal: (cid, data) => captureSend('peer-signal', { cid, data }),
   });
 
   lanServer = createServer({
@@ -133,6 +161,7 @@ app.whenReady().then(async () => {
   lanServer.setAllowControl(true);
 
   createOverlay();
+  createCaptureWindow();
   createTray();
   // First launch shows the window so you can read the ID + password; after that
   // it lives in the tray. Set MOVEMOTE_START_HIDDEN=1 to always start hidden.
@@ -142,6 +171,9 @@ app.whenReady().then(async () => {
 });
 
 ipcMain.handle('set-password', (_e, p) => { if (p && cfg) cfg.setPassword(p); return cfg ? cfg.getPassword() : ''; });
+
+// Host-side WebRTC signaling out -> relay -> controller.
+ipcMain.on('peer-signal-out', (_e, { cid, data }) => { relay?.sendSignal(cid, data); });
 
 app.on('window-all-closed', () => { /* stay in tray; quit from the tray menu */ });
 app.on('before-quit', () => { app.isQuiting = true; });

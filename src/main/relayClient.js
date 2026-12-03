@@ -7,7 +7,7 @@
 const WebSocket = require('ws');
 const input = require('./input');
 
-function createRelayClient({ relayUrl, id, getPassword, getScreen, onSession, onStatus }) {
+function createRelayClient({ relayUrl, id, getPassword, getScreen, onSession, onStatus, onSignal }) {
   let ws = null;
   let stopped = false;
   const authorized = new Set(); // cids that passed the password check
@@ -40,6 +40,9 @@ function createRelayClient({ relayUrl, id, getPassword, getScreen, onSession, on
 
       if (m.t === 'bye') { authorized.delete(m.cid); onSession?.({ type: 'leave', cid: m.cid, count: authorized.size }); return; }
 
+      // WebRTC signaling from a controller (screen stream negotiation).
+      if (m.t === 'rtc') { if (authorized.has(m.cid)) onSignal?.(m.cid, m.data); return; }
+
       if (m.t === 'cmd') {
         if (!authorized.has(m.cid)) return; // password never accepted
         const c = m.cmd || {};
@@ -51,6 +54,8 @@ function createRelayClient({ relayUrl, id, getPassword, getScreen, onSession, on
             case 'up': await input.buttonUp(c.button); break;
             case 'click': await input.click(c.button, !!c.double); break;
             case 'scroll': await input.scroll(c.dx || 0, c.dy || 0); break;
+            case 'type': await input.typeText(c.text || ''); break;
+            case 'key': await input.pressKey(c.code, { ctrl: c.ctrl, alt: c.alt, shift: c.shift, meta: c.meta }); break;
           }
         } catch (e) { onStatus?.({ relay: 'cmd-error', msg: String(e) }); }
       }
@@ -76,8 +81,13 @@ function createRelayClient({ relayUrl, id, getPassword, getScreen, onSession, on
 
   function stop() { stopped = true; clearInterval(posTimer); try { ws?.close(); } catch {} }
 
+  // Host -> controller signaling (SDP / ICE), routed back through the relay.
+  function sendSignal(cid, data) {
+    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'to', cid, msg: { t: 'rtc', data } }));
+  }
+
   connect();
-  return { stop, get count() { return authorized.size; } };
+  return { stop, sendSignal, get count() { return authorized.size; } };
 }
 
 module.exports = { createRelayClient };
