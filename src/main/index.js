@@ -13,9 +13,11 @@ const RELAY_URL = process.env.MOVEMOTE_RELAY || 'ws://localhost:9000';
 
 const LAN_PORT = 8787;
 const LAN_TOKEN = crypto.randomBytes(8).toString('hex');
+const ICON = path.join(__dirname, '..', '..', 'build', 'icon.png');
 
 let win = null;
 let tray = null;
+let overlay = null;
 let lanServer = null;
 let relay = null;
 let cfg = null;
@@ -27,55 +29,77 @@ function lanAddress() {
   }
   return '127.0.0.1';
 }
+function lanUrl() { return `http://${lanAddress()}:${LAN_PORT}/?token=${LAN_TOKEN}`; }
+function sessionCount() { return (relay ? relay.count : 0) + (lanServer ? lanServer.clientCount : 0); }
 
-function lanUrl() {
-  return `http://${lanAddress()}:${LAN_PORT}/?token=${LAN_TOKEN}`;
+// The visible "being controlled" indicator. Shown on every OS whenever a
+// session is active. This is deliberate and not configurable — the person at
+// the machine must be able to tell when their cursor is being driven.
+function createOverlay() {
+  const d = screen.getPrimaryDisplay();
+  overlay = new BrowserWindow({
+    width: 320, height: 46,
+    x: Math.round(d.workArea.x + d.workArea.width / 2 - 160),
+    y: d.workArea.y + 8,
+    frame: false, transparent: true, resizable: false, movable: false,
+    skipTaskbar: true, focusable: false, show: false, alwaysOnTop: true,
+    hasShadow: false, webPreferences: { contextIsolation: true },
+  });
+  overlay.setAlwaysOnTop(true, 'screen-saver');
+  overlay.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  overlay.setIgnoreMouseEvents(true); // never blocks the cursor it reports on
+  overlay.loadFile(path.join(__dirname, '..', 'renderer', 'overlay.html'));
 }
-
-function sessionCount() {
-  return (relay ? relay.count : 0) + (lanServer ? lanServer.clientCount : 0);
+function showOverlay(on) {
+  if (!overlay) return;
+  if (on) overlay.showInactive();
+  else overlay.hide();
 }
 
 function pushStatus() {
-  if (!win) return;
-  win.webContents.send('status', { clients: sessionCount() });
-  setTray(sessionCount() > 0);
+  const n = sessionCount();
+  if (win && !win.isDestroyed()) win.webContents.send('status', { clients: n });
+  if (tray) tray.setToolTip(n > 0 ? 'Movemote — remote control ACTIVE' : 'Movemote — idle');
+  showOverlay(n > 0);
 }
 
-function setTray(active) {
-  if (tray) tray.setToolTip(active ? 'Movemote — session ACTIVE' : 'Movemote — idle');
-}
-
-function createWindow() {
+function createWindow(showNow) {
   win = new BrowserWindow({
     width: 480, height: 720, resizable: false, title: 'Movemote',
+    show: !!showNow, icon: ICON,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false },
   });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'host.html'));
   win.webContents.once('did-finish-load', async () => {
     const url = lanUrl();
     const qr = await qrcode.toDataURL(url, { margin: 1, width: 200 });
-    win.webContents.send('boot', {
-      id: cfg.idPretty(),
-      password: cfg.getPassword(),
-      relay: RELAY_URL,
-      lanUrl: url,
-      lanQr: qr,
-    });
+    win.webContents.send('boot', { id: cfg.idPretty(), password: cfg.getPassword(), relay: RELAY_URL, lanUrl: url, lanQr: qr });
     pushStatus();
+  });
+  // Close hides to tray instead of quitting.
+  win.on('close', (e) => {
+    if (!app.isQuiting) { e.preventDefault(); win.hide(); }
   });
 }
 
+function toggleWindow() {
+  if (!win || win.isDestroyed()) { createWindow(true); return; }
+  win.isVisible() ? win.hide() : (win.show(), win.focus());
+}
+
 function createTray() {
-  tray = new Tray(nativeImage.createEmpty());
+  let img = nativeImage.createFromPath(ICON);
+  if (!img.isEmpty()) img = img.resize({ width: 18, height: 18 });
+  tray = new Tray(img.isEmpty() ? nativeImage.createEmpty() : img);
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Movemote', enabled: false },
     { type: 'separator' },
-    { label: 'Show window', click: () => win?.show() },
+    { label: 'Show / hide window', click: toggleWindow },
     { type: 'separator' },
-    { label: 'Quit', click: () => app.quit() },
+    { label: 'Quit', click: () => { app.isQuiting = true; app.quit(); } },
   ]));
-  setTray(false);
+  tray.on('click', toggleWindow);
+  tray.setToolTip('Movemote — idle');
 }
 
 app.whenReady().then(async () => {
@@ -83,31 +107,31 @@ app.whenReady().then(async () => {
   const size = screen.getPrimaryDisplay().size;
   input.setBounds(size.width, size.height);
 
-  const onSession = (e) => { if (win) win.webContents.send('event', e); pushStatus(); };
+  const onSession = (e) => { if (win && !win.isDestroyed()) win.webContents.send('event', e); pushStatus(); };
 
-  // Relay path: reachable from anywhere by ID + password.
   relay = createRelayClient({
-    relayUrl: RELAY_URL,
-    id: cfg.id,
-    getPassword: cfg.getPassword,
+    relayUrl: RELAY_URL, id: cfg.id, getPassword: cfg.getPassword,
     getScreen: () => ({ w: size.width, h: size.height }),
-    onSession,
-    onStatus: (s) => { if (win) win.webContents.send('relay', s); },
+    onSession, onStatus: (s) => { if (win && !win.isDestroyed()) win.webContents.send('relay', s); },
   });
 
-  // LAN path (optional, same-network convenience): also serves a local page.
   lanServer = createServer({
     port: LAN_PORT, token: LAN_TOKEN,
-    onEvent: (e) => { if (e.type === 'allow') setTray(e.allowControl); onSession(e); },
+    onEvent: (e) => { onSession(e); },
   });
   await lanServer.listen();
-  lanServer.setAllowControl(true); // LAN page is gated by the token in its URL
+  lanServer.setAllowControl(true);
 
-  createWindow();
+  createOverlay();
   createTray();
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  // First launch shows the window so you can read the ID + password; after that
+  // it lives in the tray. Set MOVEMOTE_START_HIDDEN=1 to always start hidden.
+  createWindow(process.env.MOVEMOTE_START_HIDDEN !== '1');
+
+  app.on('activate', () => { if (!win || win.isDestroyed()) createWindow(true); else win.show(); });
 });
 
 ipcMain.handle('set-password', (_e, p) => { if (p && cfg) cfg.setPassword(p); return cfg ? cfg.getPassword() : ''; });
 
-app.on('window-all-closed', () => { /* stay in tray; quit explicitly */ });
+app.on('window-all-closed', () => { /* stay in tray; quit from the tray menu */ });
+app.on('before-quit', () => { app.isQuiting = true; });

@@ -1,0 +1,42 @@
+name: Release
+
+# Builds installers on real Windows + macOS runners and attaches them to a
+# GitHub Release. Trigger by pushing a version tag:
+#
+#   npm version patch        # bumps package.json + creates the tag
+#   git push --follow-tags
+#
+# Or run manually from the Actions tab (workflow_dispatch) for a test build.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - run: npm ci
+
+      # Build and publish to the GitHub Release for this tag.
+      # CSC_IDENTITY_AUTO_DISCOVERY=false => build unsigned (no Apple/Windows
+      # signing certs needed). See README for the Gatekeeper/SmartScreen note.
+      - run: npm run dist -- --publish always
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
